@@ -101,14 +101,16 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
   return (
     <main
-      className={`flex-1 flex flex-col justify-between w-full max-w-[1360px] mx-auto px-3 sm:px-4 pt-2.5 pb-5 gap-3 lg:max-h-[820px]`}
+      className={`flex-1 flex flex-col justify-between w-full max-w-[1360px] mx-auto px-3 sm:px-4 ${
+        isTeacherPanelOpen ? 'pt-2 pb-4 gap-2.5' : 'pt-2.5 pb-5 gap-3'
+      } lg:max-h-[820px]`}
     >
       {/* Hero + Configuration Bento Split */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
         {/* Left Hero Identity Card */}
         <div
           className={`lg:col-span-7 rounded-xl border-2 border-sky-400/70 bg-slate-900 flex flex-col justify-between shadow-lg ${
-            isTeacherPanelOpen ? 'p-4' : 'p-4 sm:p-5'
+            isTeacherPanelOpen ? 'p-3 sm:p-3.5' : 'p-4 sm:p-5'
           }`}
         >
           <div className="space-y-1.5">
@@ -157,8 +159,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
         {/* Right Student Setup & Entry Card */}
         <div
-          className={`lg:col-span-5 rounded-xl border-2 border-slate-600 bg-slate-900 flex flex-col justify-between gap-2.5 shadow-lg ${
-            isTeacherPanelOpen ? 'p-4' : 'p-4 sm:p-5'
+          className={`lg:col-span-5 rounded-xl border-2 border-slate-600 bg-slate-900 flex flex-col justify-between gap-2 shadow-lg ${
+            isTeacherPanelOpen ? 'p-3 sm:p-3.5' : 'p-4 sm:p-5'
           }`}
         >
           <div className="space-y-2">
@@ -361,7 +363,9 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             return (
               <div
                 key={wId}
-                className="rounded-xl border-2 p-3 sm:p-3.5 flex flex-col justify-between gap-2.5 transition-transform h-full"
+                className={`rounded-xl border-2 flex flex-col justify-between transition-transform h-full ${
+                  isTeacherPanelOpen ? 'p-2.5 sm:p-3 gap-1.5' : 'p-3 sm:p-3.5 gap-2.5'
+                }`}
                 style={{
                   backgroundColor: theme.bgHex,
                   borderColor: isUnlocked ? theme.borderHex : '#334155',
@@ -372,7 +376,11 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   <ArcadeArtwork
                     theme={theme}
                     compact
-                    heightClass="h-24 xl:flex-1 xl:min-h-[84px] xl:max-h-[172px]"
+                    heightClass={
+                      isTeacherPanelOpen
+                        ? 'h-20 xl:flex-1 xl:min-h-[72px] xl:max-h-[120px]'
+                        : 'h-24 xl:flex-1 xl:min-h-[84px] xl:max-h-[172px]'
+                    }
                   />
 
                   <div className="flex items-center justify-between gap-2 text-[11px] font-mono">

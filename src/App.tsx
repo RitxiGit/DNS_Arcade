@@ -59,6 +59,9 @@ interface RoomPresenceEntry {
   id: string;
   name: string;
   roomCode: string;
+  score: number;
+  completedWorlds: number;
+  phaseLabel: string;
   updatedAt: number;
 }
 
@@ -107,7 +110,7 @@ export default function App() {
     () => initialUrlRoom ?? generateRoomCode()
   );
   const [connectedStudents, setConnectedStudents] = useState<
-    Array<{ id: string; name: string }>
+    Array<{ id: string; name: string; score: number; completedWorlds: number; phaseLabel: string }>
   >([]);
   const [remoteArenaParticipants, setRemoteArenaParticipants] = useState<
     ArenaParticipant[]
@@ -199,7 +202,22 @@ export default function App() {
   const shouldPublishPresence =
     userMode === 'alumno' &&
     trimmedStudentName.length >= 3 &&
-    (isRoomFromUrl || currentView === 'campaign' || currentView === 'arena');
+    (isRoomFromUrl ||
+      currentView === 'campaign' ||
+      currentView === 'arena' ||
+      currentView === 'report');
+
+  const completedWorldsCount = ([1, 2, 3, 4] as WorldId[]).filter(
+    (id) => worldStats[id].completed
+  ).length;
+  const selfPhaseLabel =
+    currentView === 'campaign'
+      ? `Mundo ${currentWorld}`
+      : currentView === 'arena'
+      ? 'Arena'
+      : currentView === 'report'
+      ? 'Finalizado'
+      : 'Lobby';
 
   // Live classroom presence sync for activeRoomCode (BroadcastChannel + localStorage fallback)
   useEffect(() => {
@@ -212,15 +230,33 @@ export default function App() {
         const map = raw ? (JSON.parse(raw) as Record<string, RoomPresenceEntry>) : {};
         const now = Date.now();
         const pruned: Record<string, RoomPresenceEntry> = {};
-        const list: Array<{ id: string; name: string }> = [];
+        const list: Array<{
+          id: string;
+          name: string;
+          score: number;
+          completedWorlds: number;
+          phaseLabel: string;
+        }> = [];
 
         Object.values(map).forEach((entry) => {
           if (now - entry.updatedAt <= PRESENCE_TTL_MS) {
             pruned[entry.id] = entry;
             if (entry.roomCode === activeRoomCode) {
-              list.push({ id: entry.id, name: entry.name });
+              list.push({
+                id: entry.id,
+                name: entry.name,
+                score: entry.score ?? 0,
+                completedWorlds: entry.completedWorlds ?? 0,
+                phaseLabel: entry.phaseLabel ?? 'Lobby',
+              });
             }
           }
+        });
+
+        list.sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          if (b.completedWorlds !== a.completedWorlds) return b.completedWorlds - a.completedWorlds;
+          return a.name.localeCompare(b.name, 'es');
         });
 
         localStorage.setItem(PRESENCE_STORAGE_KEY, JSON.stringify(pruned));
@@ -239,6 +275,9 @@ export default function App() {
             id: tabId,
             name: trimmedStudentName,
             roomCode: activeRoomCode,
+            score,
+            completedWorlds: completedWorldsCount,
+            phaseLabel: selfPhaseLabel,
             updatedAt: Date.now(),
           };
         } else {
@@ -278,7 +317,7 @@ export default function App() {
       } else {
         readPresenceList();
       }
-    }, 3000);
+    }, 2500);
 
     const handleStorage = (e: StorageEvent) => {
       if (e.key === PRESENCE_STORAGE_KEY) {
@@ -299,11 +338,19 @@ export default function App() {
       window.removeEventListener('beforeunload', handleUnload);
       bc?.close();
     };
-  }, [activeRoomCode, shouldPublishPresence, trimmedStudentName, userMode]);
+  }, [
+    activeRoomCode,
+    shouldPublishPresence,
+    trimmedStudentName,
+    userMode,
+    score,
+    completedWorldsCount,
+    selfPhaseLabel,
+  ]);
 
   // Live Arena roster observer for Teacher Mode (BroadcastChannel + localStorage)
   useEffect(() => {
-    if (userMode !== 'profesor' || currentView !== 'arena') {
+    if (userMode !== 'profesor') {
       setRemoteArenaParticipants([]);
       return;
     }
@@ -604,7 +651,7 @@ export default function App() {
           currentView={currentView}
           roomCode={activeRoomCode}
           shareUrl={shareUrl}
-          connectedStudentsCount={connectedStudents.length}
+          connectedStudents={connectedStudents}
           liveArenaRoster={teacherArenaRoster}
           onGenerateNewRoom={() => {
             retroAudio.playChipClick();

@@ -172,7 +172,7 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
         <div className="w-full overflow-hidden rounded-lg bg-slate-950/75 border border-slate-700/70 p-2">
           <svg
             viewBox="0 0 560 210"
-            className="w-full h-auto max-h-[180px]"
+            className="w-full h-auto max-h-[165px]"
             role="img"
             aria-label={`Diagrama interactivo de red para ${theme.title}`}
           >
