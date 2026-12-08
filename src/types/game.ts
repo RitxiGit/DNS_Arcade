@@ -1,4 +1,4 @@
-export type AppView = 'lobby' | 'campaign' | 'arena' | 'report';
+export type AppView = 'briefing' | 'lobby' | 'campaign' | 'arena' | 'report';
 
 export type UserMode = 'alumno' | 'profesor';
 
@@ -23,6 +23,9 @@ export interface WorldTheme {
   title: string;
   subtitle: string;
   arcadeStyle: string;
+  marqueeTag: string;
+  gameFlavor: string;
+  imagePath: string;
   company: string;
   subnet: string;
   bgHex: string;

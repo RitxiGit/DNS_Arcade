@@ -46,7 +46,7 @@ export const ProfessorModal: React.FC<ProfessorModalProps> = ({
       aria-modal="true"
       aria-labelledby="professor-modal-title"
     >
-      <div className="w-full max-w-md rounded-xl bg-slate-900 border-2 border-amber-400 p-6 shadow-2xl">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-xl bg-slate-900 border-2 border-amber-400 p-5 sm:p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4 mb-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-lg bg-amber-400/15 text-amber-300 border border-amber-400/40">

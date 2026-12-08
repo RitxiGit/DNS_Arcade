@@ -3,6 +3,7 @@ import {
   Swords,
   Users,
   Timer,
+  Clock,
   CheckCircle2,
   AlertTriangle,
   ShieldAlert,
@@ -12,20 +13,43 @@ import {
   Eye,
   Play,
   Radio,
+  QrCode,
 } from 'lucide-react';
 import {
   ArenaParticipant,
   ArenaQuestion,
   UserMode,
 } from '../types/game';
-import { ARENA_QUESTIONS } from '../data/campaignData';
+import { ARENA_QUESTIONS, WORLD_THEMES } from '../data/campaignData';
+import { ArcadeArtwork } from './ArcadeArtwork';
 import { retroAudio } from '../utils/audio';
+import {
+  publishArenaLiveEntry,
+  readArenaLiveEntries,
+  removeArenaLiveEntry,
+  sortArenaRoster,
+} from '../utils/arenaSync';
+
+const ARENA_MASTER_SECONDS = 10 * 60; // 10:00 Master Room Clock
+
+function formatMmSs(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 interface ArenaViewProps {
   studentName: string;
   campaignScore: number;
   userMode: UserMode;
   showAnswersInTeacherMode: boolean;
+  initialRoomCode?: string;
+  autoJoinRoom?: boolean;
+  forceStopNonce?: number;
+  onRoomCodeChange?: (code: string) => void;
+  onOpenQrModal?: () => void;
+  onLiveRosterChange?: (roster: ArenaParticipant[]) => void;
   onFinishArena: (
     arenaScore: number,
     participants: ArenaParticipant[]
@@ -33,6 +57,7 @@ interface ArenaViewProps {
 }
 
 type ArenaStage = 'room_setup' | 'fighting' | 'finished';
+type FinishReason = 'victory' | 'self_timeout' | 'room_timeout' | 'teacher_stop';
 
 const INITIAL_BOTS: Array<{ id: string; name: string; skill: number }> = [
   { id: 'bot_lucia', name: 'Lucía_SMR', skill: 0.78 },
@@ -60,15 +85,26 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   campaignScore,
   userMode,
   showAnswersInTeacherMode,
+  initialRoomCode,
+  autoJoinRoom,
+  forceStopNonce,
+  onRoomCodeChange,
+  onOpenQrModal,
+  onLiveRosterChange,
   onFinishArena,
 }) => {
   const [stage, setStage] = useState<ArenaStage>('room_setup');
-  const [roomCode, setRoomCode] = useState<string>(() => randomRoomCode());
-  const [joinInput, setJoinInput] = useState<string>('');
+  const [roomCode, setRoomCode] = useState<string>(
+    () => (initialRoomCode && initialRoomCode.length === 4 ? initialRoomCode : randomRoomCode())
+  );
+  const [joinInput, setJoinInput] = useState<string>(initialRoomCode ?? '');
+  const [joinError, setJoinError] = useState<string>('');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
 
   const selfId = useRef(`player_${Math.random().toString(36).slice(2, 8)}`);
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const hasAutoJoinedRef = useRef(false);
 
   const [participants, setParticipants] = useState<ArenaParticipant[]>([]);
   const [remotePeers, setRemotePeers] = useState<Record<string, ArenaParticipant>>({});
@@ -76,6 +112,8 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   const [currentQuestion, setCurrentQuestion] = useState<ArenaQuestion>(() =>
     pickRandomQuestion()
   );
+  const [roomMasterSeconds, setRoomMasterSeconds] = useState(ARENA_MASTER_SECONDS);
+  const [finishReason, setFinishReason] = useState<FinishReason>('victory');
   const [selfTime, setSelfTime] = useState(60);
   const [selfScore, setSelfScore] = useState(0);
   const [selfStreak, setSelfStreak] = useState(0);
@@ -88,28 +126,56 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   const [justAnsweredCorrect, setJustAnsweredCorrect] = useState(false);
 
   const botTickCounter = useRef(0);
+  const prevStopNonceRef = useRef(forceStopNonce);
 
-  // Initialize BroadcastChannel for real multi-tab room sync
+  // Initialize BroadcastChannel + localStorage sync for real multi-tab room sync
   useEffect(() => {
-    if (typeof BroadcastChannel === 'undefined') return;
-    const ch = new BroadcastChannel(`dns-arcade-room-${roomCode}`);
-    channelRef.current = ch;
-
-    ch.onmessage = (event) => {
-      const msg = event.data as {
-        type: string;
-        participant?: ArenaParticipant;
-      };
-      if (msg.type === 'SYNC_PLAYER' && msg.participant) {
-        const p = msg.participant;
+    const hydrateFromStorage = () => {
+      const stored = readArenaLiveEntries(roomCode);
+      const nextMap: Record<string, ArenaParticipant> = {};
+      stored.forEach((p) => {
         if (p.id !== selfId.current) {
-          setRemotePeers((prev) => ({ ...prev, [p.id]: p }));
+          nextMap[p.id] = { ...p, isSelf: false };
         }
-      }
+      });
+      setRemotePeers(nextMap);
     };
 
+    hydrateFromStorage();
+
+    let ch: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      ch = new BroadcastChannel(`dns-arcade-room-${roomCode}`);
+      channelRef.current = ch;
+
+      ch.onmessage = (event) => {
+        const msg = event.data as {
+          type: string;
+          participant?: ArenaParticipant;
+        };
+        if (msg.type === 'SYNC_PLAYER' && msg.participant) {
+          const p = msg.participant;
+          if (p.id !== selfId.current) {
+            setRemotePeers((prev) => ({
+              ...prev,
+              [p.id]: { ...p, isSelf: false },
+            }));
+          }
+        }
+      };
+    }
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === `dns_arcade_arena_live_v1_${roomCode}`) {
+        hydrateFromStorage();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
     return () => {
-      ch.close();
+      window.removeEventListener('storage', handleStorage);
+      removeArenaLiveEntry(roomCode, selfId.current);
+      ch?.close();
       channelRef.current = null;
     };
   }, [roomCode]);
@@ -127,17 +193,19 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
         correctCount: correctVal,
         streak: streakVal,
       };
+      publishArenaLiveEntry(roomCode, { ...selfParticipant, isSelf: false });
       channelRef.current?.postMessage({
         type: 'SYNC_PLAYER',
         participant: selfParticipant,
       });
     },
-    [studentName, campaignScore]
+    [studentName, campaignScore, roomCode]
   );
 
   const startArenaMatch = (customCode?: string) => {
     const activeCode = (customCode ?? roomCode).trim().toUpperCase().slice(0, 4) || randomRoomCode();
     setRoomCode(activeCode);
+    onRoomCodeChange?.(activeCode);
 
     const initialBots: ArenaParticipant[] = INITIAL_BOTS.map((b) => ({
       id: b.id,
@@ -152,6 +220,8 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     }));
 
     setParticipants(initialBots);
+    setRoomMasterSeconds(ARENA_MASTER_SECONDS);
+    setFinishReason('victory');
     setSelfTime(60);
     setSelfScore(0);
     setSelfStreak(0);
@@ -166,12 +236,48 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     broadcastSelf(60, 0, 'combate', 0, 0);
   };
 
-  // Main 1-second Arena Survival Loop (Player clock + Penalty 5s + Bot simulation)
+  // Sync preloaded room code and auto-join when coming from ?sala=XXXX link
+  useEffect(() => {
+    if (initialRoomCode && stage === 'room_setup') {
+      setRoomCode(initialRoomCode);
+      setJoinInput(initialRoomCode);
+    }
+  }, [initialRoomCode, stage]);
+
+  useEffect(() => {
+    if (
+      autoJoinRoom &&
+      initialRoomCode &&
+      stage === 'room_setup' &&
+      !hasAutoJoinedRef.current
+    ) {
+      hasAutoJoinedRef.current = true;
+      startArenaMatch(initialRoomCode);
+    }
+  }, [autoJoinRoom, initialRoomCode, stage]);
+
+  // External teacher drawer control to stop the 10-minute Arena round
+  useEffect(() => {
+    if (forceStopNonce === undefined || forceStopNonce === prevStopNonceRef.current) {
+      return;
+    }
+    prevStopNonceRef.current = forceStopNonce;
+    if (stage === 'fighting') {
+      setFinishReason('teacher_stop');
+      setStage('finished');
+      retroAudio.playVictory();
+    }
+  }, [forceStopNonce, stage]);
+
+  // Main 1-second Arena Survival Loop (10:00 Room Master Clock + Player 60s clock + Penalty 5s + Bots)
   useEffect(() => {
     if (stage !== 'fighting') return;
 
     const interval = setInterval(() => {
       botTickCounter.current += 1;
+
+      // 0. Update 10:00 Master Room Clock in parallel
+      setRoomMasterSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
 
       // 1. Update self clock
       setSelfTime((prev) => {
@@ -243,36 +349,44 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     return () => clearInterval(interval);
   }, [stage]);
 
-  // Broadcast self state & detect end of match
+  // Broadcast self state & detect end of match (10:00 room clock, self timeout, or sole survivor)
   useEffect(() => {
     if (stage !== 'fighting') return;
 
     broadcastSelf(selfTime, selfScore, selfStatus, selfCorrect, selfStreak);
 
-    const allBotsEliminated =
-      participants.length > 0 && participants.every((b) => b.status === 'eliminado');
+    const opponents = [...participants, ...Object.values(remotePeers)];
+    const allOpponentsEliminated =
+      participants.length > 0 && opponents.every((b) => b.status === 'eliminado');
 
-    if (selfTime <= 0 || allBotsEliminated) {
+    if (roomMasterSeconds <= 0) {
+      setFinishReason('room_timeout');
       setStage('finished');
-      if (selfTime > 0) {
-        retroAudio.playVictory();
-      } else {
-        retroAudio.playError();
-      }
+      retroAudio.playVictory();
+    } else if (selfTime <= 0) {
+      setFinishReason('self_timeout');
+      setStage('finished');
+      retroAudio.playError();
+    } else if (allOpponentsEliminated) {
+      setFinishReason('victory');
+      setStage('finished');
+      retroAudio.playVictory();
     }
   }, [
     stage,
+    roomMasterSeconds,
     selfTime,
     selfScore,
     selfStatus,
     selfCorrect,
     selfStreak,
     participants,
+    remotePeers,
     broadcastSelf,
   ]);
 
-  // Combine self + remote BroadcastChannel peers + bots sorted for live leaderboard
-  const combinedRoster: ArenaParticipant[] = [
+  // Combine self + remote BroadcastChannel peers + bots sorted for Top 3 by remaining time & score
+  const combinedRoster: ArenaParticipant[] = sortArenaRoster([
     {
       id: selfId.current,
       name: studentName || 'Alumno SMR',
@@ -288,13 +402,27 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     },
     ...Object.values(remotePeers),
     ...participants,
-  ].sort((a, b) => {
-    // Alive players rank above eliminated players; then by score + remaining time
-    const aAlive = a.status !== 'eliminado' ? 1 : 0;
-    const bAlive = b.status !== 'eliminado' ? 1 : 0;
-    if (aAlive !== bAlive) return bAlive - aAlive;
-    return b.score + b.timeLeft * 5 - (a.score + a.timeLeft * 5);
+  ]);
+
+  const prevRosterSignatureRef = useRef('');
+  useEffect(() => {
+    if (!onLiveRosterChange) return;
+    const nextList =
+      stage === 'fighting' || stage === 'finished' ? combinedRoster : [];
+    const signature = nextList
+      .map((p) => `${p.id}:${p.timeLeft}:${p.score}:${p.status}`)
+      .join('|');
+    if (signature !== prevRosterSignatureRef.current) {
+      prevRosterSignatureRef.current = signature;
+      onLiveRosterChange(nextList);
+    }
   });
+
+  useEffect(() => {
+    return () => {
+      onLiveRosterChange?.([]);
+    };
+  }, [onLiveRosterChange]);
 
   const handleAnswerClick = (idx: number) => {
     if (stage !== 'fighting' || penaltySeconds > 0 || selfStatus === 'eliminado' || justAnsweredCorrect) {
@@ -326,10 +454,40 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     }
   };
 
+  const arenaSharePath =
+    typeof window !== 'undefined'
+      ? window.location.pathname.replace(/\/index\.html$/, '/')
+      : '/';
+  const arenaShareUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${arenaSharePath}?sala=${roomCode}`
+      : `?sala=${roomCode}`;
+
   const handleCopyRoomCode = () => {
     navigator.clipboard?.writeText(roomCode).catch(() => {});
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const handleCopyShareUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(arenaShareUrl);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = arenaShareUrl;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+      } catch {
+        // Ignore
+      }
+      document.body.removeChild(textarea);
+    }
+    setCopiedUrl(true);
+    setTimeout(() => setCopiedUrl(false), 3000);
   };
 
   const handleGoToReport = () => {
@@ -339,37 +497,39 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   // ================= STAGE 1: ROOM SETUP =================
   if (stage === 'room_setup') {
     return (
-      <div className="min-h-[calc(100vh-74px)] bg-[#1E1B4B] py-8 px-4 flex items-center justify-center">
-        <div className="max-w-3xl w-full rounded-xl border-2 border-purple-400 bg-slate-950 p-6 sm:p-8 space-y-6 shadow-2xl">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-wider">
-                Acto 2 · Arena Final Multijugador
+      <div className="flex-1 bg-[#1E1B4B] py-4 px-3 sm:px-4 flex items-center justify-center">
+        <div className="max-w-3xl w-full rounded-xl border-2 border-purple-400 bg-slate-950 p-4 sm:p-6 space-y-4 shadow-2xl">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-center">
+            <div className="md:col-span-7 space-y-1">
+              <p className="font-arcade text-[10px] text-emerald-400">
+                FINAL WAVE · SPACE INVADERS
               </p>
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white mt-1">
-                Duelo a Muerte en Sala Común
+              <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white">
+                Acto 2: Arena Final — Duelo a Muerte
               </h1>
             </div>
-            <Swords className="w-10 h-10 text-fuchsia-400" aria-hidden="true" />
+            <div className="md:col-span-5">
+              <ArcadeArtwork theme={WORLD_THEMES[4]} slim />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm bg-indigo-950/50 border border-purple-500/40 rounded-xl p-4">
             <div>
-              <p className="font-bold text-emerald-300">Reloj inicial: 60s</p>
+              <p className="font-bold text-purple-300">Reloj Maestro: 10:00</p>
               <p className="text-xs text-slate-300 mt-1">
-                Tu reloj baja cada segundo. Cada acierto suma <strong>+6 segundos</strong>.
+                Ronda cerrada de 10 min en sala. Si llega a 00:00, el Top 3 se ordena por tiempo restante y puntos.
               </p>
             </div>
             <div>
-              <p className="font-bold text-rose-300">Penalización: 5 segundos</p>
+              <p className="font-bold text-emerald-300">Tu Reloj: 60s (+6s acierto)</p>
+              <p className="text-xs text-slate-300 mt-1">
+                Tu reloj individual baja cada segundo. Cada acierto suma <strong>+6 segundos</strong>.
+              </p>
+            </div>
+            <div>
+              <p className="font-bold text-rose-300">Penalización: 5s + Repetición</p>
               <p className="text-xs text-slate-300 mt-1">
                 Si fallas, bloqueo de 5s para leer la solución y <strong>repetición obligatoria</strong>.
-              </p>
-            </div>
-            <div>
-              <p className="font-bold text-sky-300">Sala Local + 4 Rivales</p>
-              <p className="text-xs text-slate-300 mt-1">
-                Sincronización entre pestañas (BroadcastChannel) + 4 bots de aula anti-cortafuegos.
               </p>
             </div>
           </div>
@@ -407,6 +567,60 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                   )}
                 </button>
               </div>
+              <div className="space-y-2">
+                <label
+                  htmlFor="arena-share-url"
+                  className="block text-xs font-semibold text-slate-300"
+                >
+                  URL directa de acceso para el alumnado
+                </label>
+                <input
+                  id="arena-share-url"
+                  type="text"
+                  readOnly
+                  value={arenaShareUrl}
+                  onFocus={(e) => e.target.select()}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-950 border border-slate-600 text-white font-mono text-xs select-all focus:outline-none focus:border-emerald-400"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyShareUrl}
+                    className={`arcade-btn flex-1 min-h-[48px] px-3 py-2 rounded-lg border-2 text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                      copiedUrl
+                        ? 'bg-emerald-400 text-slate-950 border-emerald-200'
+                        : 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-200'
+                    }`}
+                  >
+                    {copiedUrl ? (
+                      <>
+                        <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>✓ ¡URL Copiada!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Copiar URL para Alumnos</span>
+                      </>
+                    )}
+                  </button>
+
+                  {onOpenQrModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRoomCodeChange?.(roomCode);
+                        onOpenQrModal();
+                      }}
+                      className="arcade-btn min-h-[48px] px-3 py-2 rounded-lg border-2 border-sky-300 bg-sky-400 hover:bg-sky-300 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    >
+                      <QrCode className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Ver QR Gigante</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={() => startArenaMatch()}
@@ -434,16 +648,32 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                   type="text"
                   maxLength={4}
                   value={joinInput}
-                  onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setJoinInput(e.target.value.toUpperCase());
+                    if (joinError) setJoinError('');
+                  }}
                   placeholder="Ej.: A4D9"
                   className="w-full min-h-[48px] px-4 py-2 rounded-lg bg-slate-950 border-2 border-slate-600 focus:border-purple-400 focus:outline-none text-white font-mono text-xl tracking-widest uppercase"
                 />
+                {joinError && (
+                  <p role="alert" className="mt-2 text-xs font-semibold text-rose-300">
+                    {joinError}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
-                disabled={joinInput.trim().length < 4}
-                onClick={() => startArenaMatch(joinInput.trim().toUpperCase())}
-                className="arcade-btn w-full min-h-[52px] px-4 py-3 rounded-xl bg-purple-500 hover:bg-purple-400 text-white font-extrabold border-2 border-purple-300 disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                onClick={() => {
+                  const cleaned = joinInput.trim().toUpperCase();
+                  if (cleaned.length < 4) {
+                    retroAudio.playError();
+                    setJoinError('Escribe los 4 caracteres del código de sala para unirte.');
+                    return;
+                  }
+                  setJoinError('');
+                  startArenaMatch(cleaned);
+                }}
+                className="arcade-btn w-full min-h-[52px] px-4 py-3 rounded-xl bg-purple-500 hover:bg-purple-400 text-white font-extrabold border-2 border-purple-300 flex items-center justify-center gap-2"
               >
                 <Users className="w-5 h-5" aria-hidden="true" />
                 <span>Unirse y Combatir</span>
@@ -457,42 +687,69 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
 
   // ================= STAGE 2 & 3: LIVE FIGHTING OR FINISHED =================
   return (
-    <div className="min-h-[calc(100vh-74px)] bg-[#1E1B4B] py-6 px-4">
-      <div className="max-w-[1360px] mx-auto space-y-5">
+    <div className="flex-1 bg-[#1E1B4B] py-3 sm:py-4 px-3 sm:px-4">
+      <div className="max-w-[1360px] mx-auto space-y-3.5">
         {/* Top Arena Banner */}
         <div className="rounded-xl border-2 border-purple-400 bg-slate-950/90 p-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <Radio className="w-5 h-5 text-emerald-400" aria-hidden="true" />
             <div>
-              <span className="text-xs font-mono text-purple-300">
-                SALA COMÚN: <strong className="text-white">{roomCode}</strong>
+              <span className="font-arcade text-[10px] text-emerald-300 block mb-1">
+                SPACE INVADERS ARENA · SALA {roomCode}
               </span>
               <h1 className="font-display text-xl font-extrabold text-white">
-                Arena Final — Supervivencia DNS
+                Duelo de Supervivencia DNS
               </h1>
             </div>
           </div>
 
-          {/* Giant Self Survival Timer */}
-          <div className="flex items-center gap-4">
+          {/* Parallel Master Room Clock (10:00) + Self Survival Timer (60s) */}
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+            <div
+              className={`px-3.5 py-2 rounded-xl border-2 flex items-center gap-2 font-mono tabular-nums ${
+                roomMasterSeconds <= 60
+                  ? 'bg-amber-950/90 border-amber-400 text-amber-200'
+                  : 'bg-slate-900 border-purple-400 text-purple-200'
+              }`}
+              title="Reloj Maestro de Sala (10:00)"
+            >
+              <Clock className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <div className="leading-tight">
+                <span className="block text-[10px] uppercase tracking-wider text-slate-300 font-sans font-bold">
+                  Reloj Maestro Sala
+                </span>
+                <span className="text-xl font-extrabold">{formatMmSs(roomMasterSeconds)}</span>
+              </div>
+            </div>
+
             <div
               className={`px-4 py-2 rounded-xl border-2 flex items-center gap-2.5 font-mono tabular-nums ${
                 selfTime <= 12
                   ? 'bg-red-950 border-red-400 text-red-200'
                   : 'bg-slate-900 border-emerald-400 text-emerald-300'
               }`}
+              title="Tu reloj individual de supervivencia"
             >
-              <Timer className="w-5 h-5" aria-hidden="true" />
-              <span className="text-2xl font-extrabold">{selfTime}s</span>
+              <Timer className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <div className="leading-tight">
+                <span className="block text-[10px] uppercase tracking-wider text-slate-300 font-sans font-bold">
+                  Tu Reloj
+                </span>
+                <span className="text-2xl font-extrabold">{selfTime}s</span>
+              </div>
             </div>
 
             {userMode === 'profesor' && stage === 'fighting' && (
               <button
                 type="button"
-                onClick={() => setStage('finished')}
+                onClick={() => {
+                  setFinishReason('teacher_stop');
+                  setStage('finished');
+                  retroAudio.playVictory();
+                }}
                 className="min-h-[48px] px-3 py-2 rounded-lg border-2 border-amber-400 bg-amber-400/20 text-amber-200 text-xs font-bold whitespace-nowrap"
               >
-                Cerrar Duelo (Docente)
+                Detener Ronda 10 min
               </button>
             )}
           </div>
@@ -508,23 +765,40 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                   <Trophy className="w-8 h-8 text-amber-300" aria-hidden="true" />
                 </div>
                 <h2 className="font-display text-3xl font-extrabold text-white">
-                  {selfTime > 0
+                  {finishReason === 'room_timeout'
+                    ? '¡Fin de la Gran Final! Reloj Maestro 00:00'
+                    : finishReason === 'teacher_stop'
+                    ? 'Ronda de 10 min Finalizada por el Docente'
+                    : selfTime > 0
                     ? '¡Victoria en la Arena Final!'
                     : 'Tiempo Agotado en la Arena'}
                 </h2>
                 <p className="text-slate-300 text-sm max-w-lg mx-auto">
+                  {finishReason === 'room_timeout' || finishReason === 'teacher_stop'
+                    ? 'Clasificación Top 3 ordenada automáticamente por tiempo restante y puntuación. '
+                    : ''}
                   Has conseguido <strong>{selfScore} puntos de Arena</strong> con{' '}
                   <strong>{selfCorrect} respuestas correctas</strong>. Pasa al Podio
                   Final para reclamar tu insignia y generar el PDF oficial.
                 </p>
-                <button
-                  type="button"
-                  onClick={handleGoToReport}
-                  className="arcade-btn min-h-[52px] px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold border-2 border-amber-200 inline-flex items-center gap-2"
-                >
-                  <Trophy className="w-5 h-5" aria-hidden="true" />
-                  <span>Ver Podio, Diploma y PDF</span>
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => startArenaMatch(roomCode)}
+                    className="arcade-btn min-h-[52px] px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold border-2 border-slate-500 inline-flex items-center gap-2"
+                  >
+                    <Play className="w-4 h-4" aria-hidden="true" />
+                    <span>Repetir Duelo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleGoToReport}
+                    className="arcade-btn min-h-[52px] px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold border-2 border-amber-200 inline-flex items-center gap-2"
+                  >
+                    <Trophy className="w-5 h-5" aria-hidden="true" />
+                    <span>Ver Podio, Diploma y PDF</span>
+                  </button>
+                </div>
               </div>
             ) : (
               <>
@@ -643,11 +917,11 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
             )}
           </div>
 
-          {/* Right 4 cols: Live Real-Time Leaderboard */}
-          <aside className="lg:col-span-4 rounded-xl border-2 border-purple-400/70 bg-slate-950 p-5 space-y-4">
+          {/* Right 4 cols: Compact Live Real-Time Leaderboard */}
+          <aside className="lg:col-span-4 rounded-xl border-2 border-purple-400/70 bg-slate-950 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
-                <Users className="w-5 h-5 text-purple-400" aria-hidden="true" />
+              <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+                <Users className="w-4 h-4 text-purple-400" aria-hidden="true" />
                 <span>Marcador en Vivo</span>
               </h2>
               <span className="text-xs font-mono text-slate-400 tabular-nums">
@@ -656,13 +930,13 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
               </span>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-2 max-h-[420px] overflow-y-auto pr-0.5">
               {combinedRoster.map((player, rankIdx) => {
                 const barWidth = Math.min(100, Math.round((player.timeLeft / 75) * 100));
                 return (
                   <div
                     key={player.id}
-                    className={`rounded-lg p-3 border-2 space-y-2 ${
+                    className={`rounded-lg px-2.5 py-2 border space-y-1.5 ${
                       player.isSelf
                         ? 'bg-indigo-950/70 border-emerald-400'
                         : player.status === 'eliminado'
@@ -671,7 +945,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2 font-bold text-white truncate">
+                      <div className="flex items-center gap-1.5 font-bold text-white truncate">
                         <span className="font-mono text-amber-300 tabular-nums">
                           #{rankIdx + 1}
                         </span>
@@ -679,35 +953,29 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                           {player.name} {player.isSelf ? '(Tú)' : ''}
                         </span>
                       </div>
-                      <span className="font-mono font-bold text-amber-300 tabular-nums shrink-0">
-                        {player.score} pts
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span
-                        className={`font-semibold ${
-                          player.status === 'eliminado'
-                            ? 'text-red-400'
+                      <div className="flex items-center gap-2 font-mono tabular-nums shrink-0 text-[11px]">
+                        <span
+                          className={`font-semibold ${
+                            player.status === 'eliminado'
+                              ? 'text-red-400'
+                              : player.status === 'penalizado'
+                              ? 'text-pink-300'
+                              : 'text-emerald-300'
+                          }`}
+                        >
+                          {player.status === 'eliminado'
+                            ? 'Elim.'
                             : player.status === 'penalizado'
-                            ? 'text-pink-300'
-                            : 'text-emerald-300'
-                        }`}
-                      >
-                        {player.status === 'eliminado'
-                          ? 'Eliminado'
-                          : player.status === 'penalizado'
-                          ? 'Penalizado 5s'
-                          : player.status === 'ganador'
-                          ? 'Superviviente'
-                          : 'En combate'}
-                      </span>
-                      <span className="font-mono text-slate-200 tabular-nums">
-                        {player.timeLeft}s
-                      </span>
+                            ? 'Penal. 5s'
+                            : `${player.timeLeft}s`}
+                        </span>
+                        <span className="font-bold text-amber-300">
+                          {player.score} pts
+                        </span>
+                      </div>
                     </div>
 
-                    <div className="h-2 w-full rounded-full bg-slate-950 overflow-hidden">
+                    <div className="h-1.5 w-full rounded-full bg-slate-950 overflow-hidden">
                       <div
                         className="h-full transition-all duration-300"
                         style={{

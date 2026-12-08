@@ -1,4 +1,5 @@
 // Web Audio API Retro Arcade Synthesizer (zero external audio files)
+// Safely guarded against sandbox/autoplay restrictions so UI handlers never throw.
 
 class RetroAudioEngine {
   private ctx: AudioContext | null = null;
@@ -6,18 +7,22 @@ class RetroAudioEngine {
 
   private getContext(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        this.ctx = new AudioCtx();
+    try {
+      if (!this.ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          this.ctx = new AudioCtx();
+        }
       }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    } catch {
+      return null;
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
-    return this.ctx;
   }
 
   public setMuted(muted: boolean) {
@@ -35,24 +40,28 @@ class RetroAudioEngine {
     volume: number = 0.08,
     delay: number = 0
   ) {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    try {
+      const ctx = this.getContext();
+      if (!ctx) return;
 
-    const now = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+      const now = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
 
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
 
-    gain.gain.setValueAtTime(volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      gain.gain.setValueAtTime(volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
-    osc.connect(gain);
-    gain.connect(ctx.destination);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
 
-    osc.start(now);
-    osc.stop(now + duration);
+      osc.start(now);
+      osc.stop(now + duration);
+    } catch {
+      // Ignore Web Audio errors so gameplay and navigation never fail
+    }
   }
 
   public playCoin() {

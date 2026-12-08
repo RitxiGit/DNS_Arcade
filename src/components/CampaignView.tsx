@@ -10,6 +10,8 @@ import {
   Swords,
   Eye,
   Sparkles,
+  Lock,
+  ArrowLeft,
 } from 'lucide-react';
 import {
   CampaignChallenge,
@@ -22,6 +24,7 @@ import {
   getChallengesForWorld,
 } from '../data/campaignData';
 import { NetworkDiagram } from './NetworkDiagram';
+import { ArcadeArtwork } from './ArcadeArtwork';
 import { retroAudio } from '../utils/audio';
 
 interface CampaignViewProps {
@@ -29,12 +32,16 @@ interface CampaignViewProps {
   durationMode: SessionDuration;
   lives: number;
   userMode: UserMode;
+  unlockedWorlds: Record<WorldId, boolean>;
   showAnswersInTeacherMode: boolean;
   onCorrectAnswer: (worldId: WorldId, points: number) => void;
   onWrongAnswer: (worldId: WorldId) => void;
   onRestartWorld: (worldId: WorldId) => void;
+  onMarkWorldCompleted: (worldId: WorldId) => void;
   onCompleteWorld: (worldId: WorldId) => void;
+  onJumpToWorld: (worldId: WorldId) => void;
   onGoToArena: () => void;
+  onGoLobby: () => void;
 }
 
 export const CampaignView: React.FC<CampaignViewProps> = ({
@@ -42,12 +49,16 @@ export const CampaignView: React.FC<CampaignViewProps> = ({
   durationMode,
   lives,
   userMode,
+  unlockedWorlds,
   showAnswersInTeacherMode,
   onCorrectAnswer,
   onWrongAnswer,
   onRestartWorld,
+  onMarkWorldCompleted,
   onCompleteWorld,
+  onJumpToWorld,
   onGoToArena,
+  onGoLobby,
 }) => {
   const theme = WORLD_THEMES[worldId];
   const challenges = getChallengesForWorld(
@@ -85,7 +96,7 @@ export const CampaignView: React.FC<CampaignViewProps> = ({
   if (lives <= 0) {
     return (
       <div
-        className="min-h-[calc(100vh-74px)] py-10 px-4 flex items-center justify-center"
+        className="flex-1 py-6 px-4 flex items-center justify-center"
         style={{ backgroundColor: theme.bgHex }}
       >
         <div className="max-w-lg w-full rounded-xl border-2 border-red-500 bg-slate-950 p-8 text-center space-y-5 shadow-2xl">
@@ -123,7 +134,7 @@ export const CampaignView: React.FC<CampaignViewProps> = ({
     const isFinalWorld = worldId === 4;
     return (
       <div
-        className="min-h-[calc(100vh-74px)] py-10 px-4 flex items-center justify-center"
+        className="flex-1 py-6 px-4 flex items-center justify-center"
         style={{ backgroundColor: theme.bgHex }}
       >
         <div
@@ -295,6 +306,7 @@ export const CampaignView: React.FC<CampaignViewProps> = ({
   const handleNextChallenge = () => {
     retroAudio.playCoin();
     if (challengeIndex + 1 >= challenges.length) {
+      onMarkWorldCompleted(worldId);
       setWorldCompletedBanner(true);
     } else {
       setChallengeIndex((prev) => prev + 1);
@@ -306,34 +318,91 @@ export const CampaignView: React.FC<CampaignViewProps> = ({
 
   return (
     <div
-      className="min-h-[calc(100vh-74px)] py-6 px-4 transition-colors duration-300"
+      className="flex-1 py-3 sm:py-4 px-3 sm:px-4 transition-colors duration-300"
       style={{ backgroundColor: theme.bgHex }}
     >
-      <div className="max-w-[1360px] mx-auto space-y-5">
-        {/* World Header & Progress */}
+      <div className="max-w-[1360px] mx-auto space-y-3.5">
+        {/* Quick World Switcher Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onGoLobby}
+              className="min-h-[44px] px-3 py-1.5 rounded-lg border-2 border-slate-600 bg-slate-950/80 hover:bg-slate-800 text-slate-200 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span>Lobby</span>
+            </button>
+
+            {([1, 2, 3, 4] as WorldId[]).map((wId) => {
+              const isOpen = userMode === 'profesor' || unlockedWorlds[wId];
+              const isCurrent = wId === worldId;
+              const wTheme = WORLD_THEMES[wId];
+              return (
+                <button
+                  key={wId}
+                  type="button"
+                  disabled={!isOpen}
+                  onClick={() => {
+                    retroAudio.playLevelStart();
+                    onJumpToWorld(wId);
+                  }}
+                  className="min-h-[44px] px-3 py-1.5 rounded-lg border-2 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                  style={{
+                    backgroundColor: isCurrent ? wTheme.primaryAccent : '#0F172A',
+                    color: isCurrent ? '#090D16' : '#E2E8F0',
+                    borderColor: isCurrent ? wTheme.highlightAccent : '#475569',
+                  }}
+                >
+                  {!isOpen && <Lock className="w-3.5 h-3.5" aria-hidden="true" />}
+                  <span>Mundo {wId}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              retroAudio.playLevelStart();
+              onGoToArena();
+            }}
+            className="min-h-[44px] px-3.5 py-1.5 rounded-lg border-2 border-purple-400/70 bg-purple-950/70 hover:bg-purple-800 text-purple-100 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Swords className="w-4 h-4" aria-hidden="true" />
+            <span>Ir a Arena Final</span>
+          </button>
+        </div>
+
+        {/* World Arcade Cabinet Marquee & Progress */}
         <div
-          className="rounded-xl p-4 sm:p-5 border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          className="rounded-xl p-3 border-2 grid grid-cols-1 md:grid-cols-12 gap-3 items-center"
           style={{
             backgroundColor: theme.surfaceHex,
             borderColor: theme.borderHex,
           }}
         >
-          <div>
+          <div className="md:col-span-4">
+            <ArcadeArtwork theme={theme} slim />
+          </div>
+
+          <div className="md:col-span-5 space-y-1.5">
+            <div className="font-arcade text-[10px] sm:text-xs" style={{ color: theme.highlightAccent }}>
+              {theme.marqueeTag}
+            </div>
+            <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white">
+              {theme.title}
+            </h1>
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-              <span style={{ color: theme.primaryAccent }}>{theme.arcadeStyle}</span>
-              <span className="text-slate-400" aria-hidden="true">·</span>
-              <span className="text-slate-300">{theme.company}</span>
+              <span style={{ color: theme.primaryAccent }}>{theme.company}</span>
               <span className="text-slate-400" aria-hidden="true">·</span>
               <span className="font-mono text-slate-300 tabular-nums">
                 Reto {challengeIndex + 1} de {challenges.length}
               </span>
             </div>
-            <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white mt-0.5">
-              {theme.title}
-            </h1>
           </div>
 
-          <div className="w-full sm:w-64 space-y-1.5">
+          <div className="md:col-span-3 w-full space-y-1.5">
             <div className="flex justify-between text-xs font-mono text-slate-200 tabular-nums">
               <span>Progreso del Mundo</span>
               <span>{progressPercent}%</span>
@@ -351,7 +420,7 @@ export const CampaignView: React.FC<CampaignViewProps> = ({
         </div>
 
         {/* Bento Grid 2 Columns Desktop / 1 Column Mobile */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
           {/* Left Column: Technical Stage (SVG + CMD) */}
           <div className="lg:col-span-5 flex flex-col">
             <NetworkDiagram
@@ -363,7 +432,7 @@ export const CampaignView: React.FC<CampaignViewProps> = ({
 
           {/* Right Column: Interactive Challenge */}
           <div
-            className="lg:col-span-7 rounded-xl p-5 sm:p-6 border-2 flex flex-col justify-between gap-5"
+            className="lg:col-span-7 rounded-xl p-4 sm:p-5 border-2 flex flex-col justify-between gap-4"
             style={{
               backgroundColor: theme.surfaceHex,
               borderColor: theme.borderHex,
@@ -648,14 +717,14 @@ export const CampaignView: React.FC<CampaignViewProps> = ({
             {feedbackState === 'error' && (
               <div
                 role="alert"
-                className="rounded-xl bg-red-950/90 border-2 border-red-400 p-4 space-y-2"
+                className="rounded-lg bg-red-950/90 border border-red-400 p-3 space-y-1.5 shadow-md"
               >
-                <div className="flex items-center gap-2 text-red-200 font-bold text-sm">
-                  <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" aria-hidden="true" />
+                <div className="flex items-center gap-2 text-red-200 font-bold text-xs sm:text-sm">
+                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" aria-hidden="true" />
                   <span>¡Paquete perdido (-1 vida)! Pista Inteligente:</span>
                 </div>
-                <p className="text-sm text-red-100 leading-relaxed flex items-start gap-2">
-                  <Lightbulb className="w-4 h-4 text-amber-300 shrink-0 mt-1" aria-hidden="true" />
+                <p className="text-xs sm:text-sm text-red-100 leading-snug flex items-start gap-2">
+                  <Lightbulb className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{currentChallenge.hint}</span>
                 </p>
               </div>

@@ -5,6 +5,7 @@
     --font-display: 'Outfit', system-ui, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', Consolas, monospace;
+    --font-arcade: 'Press Start 2P', 'JetBrains Mono', monospace;
   }
 
   html {
@@ -21,6 +22,11 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+.font-arcade {
+  font-family: var(--font-arcade);
+  letter-spacing: 0.04em;
 }
 
 .tabular-nums {

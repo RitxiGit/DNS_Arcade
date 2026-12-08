@@ -5,12 +5,20 @@ import {
   WorldTheme,
 } from '../types/game';
 
+import world1Img from '../assets/images/world1_mario_arcade_1796766577747.jpg';
+import world2Img from '../assets/images/world2_kong_arcade_1796766578740.jpg';
+import world3Img from '../assets/images/world3_pacman_arcade_1796766577538.jpg';
+import world4Img from '../assets/images/world4_invaders_arcade_1796766578748.jpg';
+
 export const WORLD_THEMES: Record<WorldId, WorldTheme> = {
   1: {
     id: 1,
     title: 'Mundo 1: Reino Glitch & Archivo HOSTS',
     subtitle: 'Resolución plana vs. jerárquica y orden de consulta en Windows 11',
     arcadeStyle: 'Super Mario Bros',
+    marqueeTag: 'WORLD 1-1 · SUPER MARIO BROS',
+    gameFlavor: 'Tuberías de paquetes UDP/53 y monedas del árbol invertido DNS',
+    imagePath: world1Img,
     company: 'Empresa Glitch',
     subnet: '192.168.1.0/24 (glitch.local)',
     bgHex: '#0F172A',
@@ -26,6 +34,9 @@ export const WORLD_THEMES: Record<WorldId, WorldTheme> = {
     title: 'Mundo 2: Torres de Zonas & Registros RR',
     subtitle: 'Zonas directa/inversa, SOA, NS, A, CNAME, PTR y MX en dnsmgmt.msc',
     arcadeStyle: 'Donkey Kong',
+    marqueeTag: 'STAGE 25M · DONKEY KONG',
+    gameFlavor: 'Vigas de acero y barriles de registros SOA, NS, A, CNAME, PTR y MX',
+    imagePath: world2Img,
     company: 'Glitch & Pixel Core',
     subnet: '1.168.192.in-addr.arpa / 10.30.172.in-addr.arpa',
     bgHex: '#18181B',
@@ -41,6 +52,9 @@ export const WORLD_THEMES: Record<WorldId, WorldTheme> = {
     title: 'Mundo 3: Laberinto IIS & Caché CMD',
     subtitle: 'Encabezados de Host en inetmgr.exe, TTL, NXDOMAIN y diagnóstico',
     arcadeStyle: 'Pac-Man',
+    marqueeTag: 'NEON MAZE · PAC-MAN',
+    gameFlavor: 'Laberinto HTTP :80 TCP, fantasmas NXDOMAIN y purga de caché TTL',
+    imagePath: world3Img,
     company: 'Empresa Pixel',
     subnet: '172.30.10.0/24 (pixel.local)',
     bgHex: '#090D16',
@@ -56,6 +70,9 @@ export const WORLD_THEMES: Record<WorldId, WorldTheme> = {
     title: 'Mundo 4: Fortaleza Failover & Seguridad',
     subtitle: 'AXFR TCP/53, Secundario, Reenviadores y DDNS Kerberos',
     arcadeStyle: 'Space Invaders',
+    marqueeTag: 'WAVE 4 · SPACE INVADERS',
+    gameFlavor: 'Escudos láser de alta disponibilidad, AXFR y defensa contra DNS Spoofing',
+    imagePath: world4Img,
     company: 'Pixel Alta Disponibilidad',
     subnet: '172.30.10.10 <-> 172.30.10.20',
     bgHex: '#1E1B4B',

@@ -65,7 +65,6 @@ export const SummaryReportView: React.FC<SummaryReportViewProps> = ({
   const {
     studentName,
     modeUsed,
-    durationMode,
     totalScore,
     podiumRank,
     participants,
@@ -119,7 +118,7 @@ export const SummaryReportView: React.FC<SummaryReportViewProps> = ({
   const topThree = participants.slice(0, 3);
 
   return (
-    <main className="max-w-[1200px] mx-auto px-4 py-6 sm:py-8 space-y-6">
+    <main className="w-full max-w-[1200px] mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-5">
       {/* Top Action Bar (Hidden on Print) */}
       <div className="flex flex-wrap items-center justify-between gap-3 no-print">
         <div>
@@ -244,8 +243,7 @@ export const SummaryReportView: React.FC<SummaryReportViewProps> = ({
                 <span>Fecha: {formattedDate}</span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  Modalidad:{' '}
-                  {durationMode === 'standard_20' ? 'Estándar 20 min' : 'Repaso 10 min'}
+                  Modalidad: 20 min Campaña + 10 min Gran Final
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-bold">
